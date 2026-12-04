@@ -17,6 +17,7 @@
 #include "oops/util/Logger.h"
 #include "oops/util/ObjectCounter.h"
 #include "ufo/LinearObsOperatorBase.h"
+#include "ufo/operators/rttov/CPP/ObsRadianceRTTOVCPPHydro.h"
 #include "ufo/operators/rttov/CPP/ObsRadianceRTTOVCPPParameters.h"
 
 #include "rttov/wrapper/RttovSafe.h"
@@ -63,8 +64,7 @@ class ObsRadianceRTTOVCPPTLAD : public LinearObsOperatorBase,
   std::string        HydrotableName;
   std::vector<int>   channels_;
   mutable std::size_t        nlevels = 0;  // need this in order to allocate dx
-  bool useHydrometeors_;
-  std::vector<std::string> hydrometeorVars_;
+  RttovHydroConfig hydro_;  // all-sky settings, validated from YAML
   std::vector<bool>  skip_profile;
 
 // Declare a RttovSafe object for one single sensor

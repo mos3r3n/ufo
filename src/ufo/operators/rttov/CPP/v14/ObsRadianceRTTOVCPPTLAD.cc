@@ -33,8 +33,7 @@ ObsRadianceRTTOVCPPTLAD::ObsRadianceRTTOVCPPTLAD(const ioda::ObsSpace & odb,
                                            const Parameters_ & parameters)
   : LinearObsOperatorBase(odb), varin_()
 {
-  useHydrometeors_ = parameters.useHydrometeors.value();
-  hydrometeorVars_ = parameters.hydrometeors.value();
+  hydro_ = rttovcpp_hydroConfig(parameters);
 
   // 1. Always push the base clear-sky variables
   const std::vector<std::string> vv_clr{
@@ -48,11 +47,8 @@ ObsRadianceRTTOVCPPTLAD::ObsRadianceRTTOVCPPTLAD(const ioda::ObsSpace & odb,
 
   // 2. Conditionally push the extra variables if all-sky is enabled
   //    (cloud fraction is an RTTOV input only, not an increment variable)
-  if (useHydrometeors_) {
-    for (const auto& var : hydrometeorVars_) {
-      if (var == "cloud_area_fraction_in_atmosphere_layer") continue;
-      varin_.push_back(var);
-    }
+  for (const RttovHydrometeor & h : rttovcpp_activeHydrometeors(hydro_)) {
+    varin_.push_back(h.varName);
   }
 
   // get channels from observations
@@ -79,11 +75,10 @@ ObsRadianceRTTOVCPPTLAD::~ObsRadianceRTTOVCPPTLAD() {
 
 void ObsRadianceRTTOVCPPTLAD::setTrajectory(const GeoVaLs & geovals, ObsDiagnostics & d,
                                             const QCFlags_t & qc_flags) {
-  ufo::rttovcpp_interface(geovals, obsspace(), aRttov_, useHydrometeors_, hydrometeorVars_,
+  ufo::rttovcpp_interface(geovals, obsspace(), aRttov_, hydro_,
                           CoefFileName, HydrotableName, channels_,
                           nlevels, skip_profile);
-  ufo::rttovcpp_setYdiag(geovals, aRttov_, d, channels_, nlevels, useHydrometeors_,
-                          hydrometeorVars_);
+  ufo::rttovcpp_setYdiag(geovals, aRttov_, d, channels_, nlevels, hydro_);
 
   oops::Log::trace() << "ObsRadianceRTTOVCPPTLAD::setTrajectory done" << std::endl;
 }
@@ -113,8 +108,7 @@ void ObsRadianceRTTOVCPPTLAD::simulateObsTL(const GeoVaLs & dx, ioda::ObsVector 
   }
 
   // Retrieve hydrometeor increments in kg/kg
-  const std::vector<RttovHydrometeor> hydros =
-      rttovcpp_activeHydrometeors(useHydrometeors_, hydrometeorVars_);
+  const std::vector<RttovHydrometeor> hydros = rttovcpp_activeHydrometeors(hydro_);
   std::vector<std::vector<std::vector<double>>> dHydro;  // [nhydro][nlevels][nprofiles]
   for (const RttovHydrometeor & hydro : hydros) {
     std::vector<std::vector<double>> singleVarData;
@@ -178,8 +172,7 @@ void ObsRadianceRTTOVCPPTLAD::simulateObsTL(const GeoVaLs & dx, ioda::ObsVector 
   }
 
   // Hydrometeor adjoint accumulators [nhydro][nlevels][nprofiles]
-  const std::vector<RttovHydrometeor> hydros =
-      rttovcpp_activeHydrometeors(useHydrometeors_, hydrometeorVars_);
+  const std::vector<RttovHydrometeor> hydros = rttovcpp_activeHydrometeors(hydro_);
   std::vector<std::vector<std::vector<double>>> dHydro(hydros.size(),
       std::vector<std::vector<double>>(nlevels, std::vector<double>(nprofiles, 0.0)));
 
@@ -210,7 +203,7 @@ void ObsRadianceRTTOVCPPTLAD::simulateObsTL(const GeoVaLs & dx, ioda::ObsVector 
     }
   }
 
-  // Put temperature increment in K
+  // Put temperature increment in K (dT started from dx above, so this accumulates)
   for (std::size_t l = 0; l < nlevels; ++l) {
       for (size_t p = 0; p < nprofiles; p++) {
           tmpvar2d[p] = dT[l][p];

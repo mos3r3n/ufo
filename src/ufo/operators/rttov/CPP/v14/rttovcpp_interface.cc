@@ -8,10 +8,15 @@
 #include "ufo/operators/rttov/CPP/v14/rttovcpp_interface.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <ostream>
 #include <string>
 #include <vector>
+
+#include "eckit/exception/Exceptions.h"
 
 #include "ioda/ObsSpace.h"
 #include "ioda/ObsVector.h"
@@ -40,6 +45,76 @@ namespace ufo {
 
 namespace ufo {
 
+namespace {
+
+using HydroSetter = void (rttov::Profile::*)(const std::vector<double> &);
+
+/// One RTTOV hydrometeor type: the JEDI GeoVaL that feeds it, its Jacobian item id,
+/// and the rttov::Profile method that sets its concentration.
+struct HydroType {
+  std::string varName;
+  rttov::itemIdType itemId;
+  HydroSetter setter;
+};
+
+/// Hydrometeor types of the default RTTOV v14 hydrotables (Users' Guide 8.4.7).
+/// MW: rain, snow, graupel, cloud liquid water, cloud ice.
+/// IR: cloud liquid water with parameterised Deff (CLWD) and Baran ice (BARAN). The OPAC
+/// liquid types and Baum ice are not used; rain, snow and graupel have no IR type.
+const std::vector<HydroType> & hydroTypes(const RttovHydroRegion region) {
+  static const std::vector<HydroType> mw = {
+    {"mixing_ratio_of_rain",               rttov::MW_RAIN,    &rttov::Profile::setMwRain},
+    {"mixing_ratio_of_snow",               rttov::MW_SNOW,    &rttov::Profile::setMwSnow},
+    {"mixing_ratio_of_graupel",            rttov::MW_GRAUPEL, &rttov::Profile::setMwGraupel},
+    {"mixing_ratio_of_cloud_liquid_water", rttov::MW_CLW,     &rttov::Profile::setMwClw},
+    {"mixing_ratio_of_cloud_ice",          rttov::MW_CIW,     &rttov::Profile::setMwCiw}
+  };
+  static const std::vector<HydroType> ir = {
+    {"mixing_ratio_of_cloud_liquid_water", rttov::CLWD,       &rttov::Profile::setClwd},
+    {"mixing_ratio_of_cloud_ice",          rttov::BARAN,      &rttov::Profile::setBaran}
+  };
+  return region == RttovHydroRegion::IR ? ir : mw;
+}
+
+bool hasHydroType(const RttovHydroRegion region, const std::string & name) {
+  for (const HydroType & t : hydroTypes(region)) {
+    if (t.varName == name) return true;
+  }
+  return false;
+}
+
+bool contains(const std::vector<std::string> & names, const std::string & name) {
+  return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+/// Reads a 3D GeoVaL into [nlevels][nprofiles], or zeros if \p listed is false.
+/// Missing and non-finite values become 0; the rest are clipped to [lo, hi].
+/// Returns the number of values that were changed.
+std::size_t readHydroField(const GeoVaLs & geovals, const std::string & name,
+                           const bool listed, const std::size_t nlevels,
+                           const std::size_t nprofiles, const double lo, const double hi,
+                           std::vector<std::vector<double>> & field) {
+  const double missing = util::missingValue<double>();
+  std::size_t nchanged = 0;
+  field.assign(nlevels, std::vector<double>(nprofiles, 0.0));
+  if (!listed) return nchanged;
+  for (std::size_t k = 0; k < nlevels; ++k) {
+    geovals.getAtLevel(field[k], oops::Variable{name}, k);
+    for (double & v : field[k]) {
+      if (v == missing || !std::isfinite(v)) {
+        v = 0.0;
+        ++nchanged;
+      } else if (v < lo || v > hi) {
+        v = std::min(hi, std::max(lo, v));
+        ++nchanged;
+      }
+    }
+  }
+  return nchanged;
+}
+
+}  // namespace
+
 // -----------------------------------------------------------------------------
 /*! \brief Set one single RttovSafe object for a single sensor
 *
@@ -51,8 +126,7 @@ namespace ufo {
 * \param[in] odb_ reference to the input observational information
 * \param[in] CoefFileName rttov coef file to be loaded
 * \param[in] channels_ indexes for a subset of channels for a single sensor
-* \param[in] hydrometeorVars list of hydrometeor variable names requested for all-sky DA,
-*                            configured in YAML (determines useHydrometeors status)
+* \param[in] hydro all-sky settings (see rttovcpp_hydroConfig)
 * \param[out] nlevels number of model vertical levels
 * \param[out] aRttov_ reference to the output rttov object
 * \param[out] skip_profile logical to determine if a profile is used or not
@@ -70,8 +144,7 @@ namespace ufo {
 */
 void rttovcpp_interface(const GeoVaLs & geovals, const ioda::ObsSpace & odb_,
                         rttov::RttovSafe & aRttov_,
-                        const bool useHydrometeors,
-                        const std::vector<std::string> & hydrometeorVars,
+                        const RttovHydroConfig & hydro,
                         const std::string CoefFileName,
                         const std::string HydrotableName,
                         const std::vector<int> channels_, std::size_t & nlevels,
@@ -79,9 +152,11 @@ void rttovcpp_interface(const GeoVaLs & geovals, const ioda::ObsSpace & odb_,
   // 1. Set options for a RttovSafe instance:
   //-----------------------------------------------
   // 1.0 Read the 'hydrometeors' from YAML, defaulting to 'false' if not found
-  aRttov_.options.setHydrometeors(useHydrometeors);
-  if (useHydrometeors) {
+  aRttov_.options.setHydrometeors(hydro.use);
+  if (hydro.use) {
       aRttov_.setFileHydrotable(HydrotableName);
+      // Non-zero TL/AD sensitivity where the background has no hydrometeor (MW only)
+      aRttov_.options.setZeroHydroTLAD(hydro.zeroTLAD);
   }
 
   // 1.1 general setting for all sensors: clear-sky
@@ -192,72 +267,46 @@ void rttovcpp_interface(const GeoVaLs & geovals, const ioda::ObsSpace & odb_,
       }
       std::vector<std::vector<double>>().swap(tmpvar3d_Q);
 
-    if (useHydrometeors) {
-    // 3.1.4 Retrieve All-Sky Hydrometeors (mixing ratios and cloud fraction)
+    if (hydro.use) {
+    // 3.1.4 Retrieve All-Sky Hydrometeors (mixing ratios in kg/kg and cloud fraction)
     // ----------------------------------------------------------------------
-        const std::string clwName   = "mixing_ratio_of_cloud_liquid_water";
-        const std::string ciwName   = "mixing_ratio_of_cloud_ice";
-        const std::string rainName  = "mixing_ratio_of_rain";
-        const std::string snowName  = "mixing_ratio_of_snow";
-        const std::string graupName = "mixing_ratio_of_graupel";
-        const std::string cfracName = "cloud_area_fraction_in_atmosphere_layer";
+    //  Every hydrometeor type of the chosen hydrotable is set; types not listed in
+    //  YAML are zero. Missing and negative values are set to zero, because RTTOV
+    //  profile checks are switched off (setCheckProfiles(false)).
+        const bool isIR = (hydro.region == RttovHydroRegion::IR);
+        const double big = std::numeric_limits<double>::max();
+        std::vector<std::vector<double>> field;  // [nlevels][nprofiles]
+        std::size_t nchanged = 0;
 
-        // 3D fields [nlevels][nprofiles] keyed by variable name, so that each field
-        // is looked up by name below rather than by its position in a list
-        std::map<std::string, std::vector<std::vector<double>>> hydro3d;
-
-        // Create a zero-filled vector for positions where a hydrometeor is omitted
-        const std::vector<double> zero_level(nprofiles, 0.0);
-
-        for (const std::string & name : {clwName, ciwName, rainName,
-                                         snowName, graupName, cfracName}) {
-            const bool hasVar = (std::find(hydrometeorVars.begin(), hydrometeorVars.end(), name)
-                                 != hydrometeorVars.end());
-            std::vector<std::vector<double>> & field = hydro3d[name];
-            field.reserve(nlevels);
-            for (std::size_t k = 0; k < nlevels; ++k) {
-                if (hasVar) {
-                    geovals.getAtLevel(tmpvar2d, oops::Variable{name}, k);
-                    field.push_back(tmpvar2d);
-                } else {
-                    field.push_back(zero_level);
+        for (const HydroType & type : hydroTypes(hydro.region)) {
+            nchanged += readHydroField(geovals, type.varName, contains(hydro.vars, type.varName),
+                                       nlevels, nprofiles, 0.0, big, field);
+            for (std::size_t i = 0; i < nprofiles; ++i) {
+                for (std::size_t k = 0; k < nlevels; ++k) {
+                    tmpvar1d[k] = field[k][i];
                 }
+                (profiles[i].*type.setter)(tmpvar1d);
             }
         }
 
-        const auto & clw3d   = hydro3d.at(clwName);
-        const auto & ciw3d   = hydro3d.at(ciwName);
-        const auto & rain3d  = hydro3d.at(rainName);
-        const auto & snow3d  = hydro3d.at(snowName);
-        const auto & graup3d = hydro3d.at(graupName);
-        const auto & cfrac3d = hydro3d.at(cfracName);
-
-        // Map to RTTOV Profiles
+        // One cloud fraction for all hydrometeor types. IR uses max/random overlap,
+        // whose TL/AD is not differentiable at exactly 1 (Users' Guide 8.4.3).
+        const double maxFrac = isIR ? 0.999999 : 1.0;
+        nchanged += readHydroField(geovals, rttovCloudFractionName(),
+                                   contains(hydro.vars, rttovCloudFractionName()),
+                                   nlevels, nprofiles, 0.0, maxFrac, field);
         for (std::size_t i = 0; i < nprofiles; ++i) {
-            std::vector<double> clw_profile(nlevels);
-            std::vector<double> ciw_profile(nlevels);
-            std::vector<double> rain_profile(nlevels);
-            std::vector<double> snow_profile(nlevels);
-            std::vector<double> graup_profile(nlevels);
-            std::vector<double> cc_profile(nlevels);
-
             for (std::size_t k = 0; k < nlevels; ++k) {
-                clw_profile[k]   = clw3d[k][i];
-                ciw_profile[k]   = ciw3d[k][i];
-                rain_profile[k]  = rain3d[k][i];
-                snow_profile[k]  = snow3d[k][i];
-                graup_profile[k] = graup3d[k][i];
-                cc_profile[k]    = std::min(1.0, std::max(0.0, cfrac3d[k][i]));
+                tmpvar1d[k] = field[k][i];
             }
-
-            // Set values in the RTTOV profile object
-            profiles[i].setMmrHydro(true);
-            profiles[i].setMwClw(clw_profile);
-            profiles[i].setMwCiw(ciw_profile);
-            profiles[i].setMwRain(rain_profile);
-            profiles[i].setMwSnow(snow_profile);
-            profiles[i].setMwGraupel(graup_profile);
-            profiles[i].setHydroFrac(cc_profile);
+            profiles[i].setHydroFrac(tmpvar1d);
+            profiles[i].setMmrHydro(true);           // hydrometeors in kg/kg
+            if (isIR) profiles[i].setClwdeParam(1);  // clwde_martin: Martin et al. (1994)
+        }
+        if (nchanged > 0) {
+            oops::Log::info() << "RTTOVCPP all-sky: " << nchanged
+                              << " missing or out-of-range hydrometeor/cloud fraction values"
+                              << " were reset before calling RTTOV" << std::endl;
         }
     }
 
@@ -385,8 +434,7 @@ void rttovcpp_interface(const GeoVaLs & geovals, const ioda::ObsSpace & odb_,
 
   for (size_t p = 0; p < nprofiles; p++) skip_profile.push_back(false);
 
-  const std::vector<RttovHydrometeor> hydros =
-      rttovcpp_activeHydrometeors(useHydrometeors, hydrometeorVars);
+  const std::vector<RttovHydrometeor> hydros = rttovcpp_activeHydrometeors(hydro);
 
   for (size_t p = 0; p < nprofiles; p++) {
     for (size_t c = 0; c < nchannels; c++) {
@@ -401,8 +449,8 @@ void rttovcpp_interface(const GeoVaLs & geovals, const ioda::ObsSpace & odb_,
       }
 
       // Hydrometeor Jacobians (all-sky only) for a single profile/channel
-      for (const RttovHydrometeor & hydro : hydros) {
-        var_k = aRttov_.getItemK(hydro.itemId, p, c);
+      for (const RttovHydrometeor & h : hydros) {
+        var_k = aRttov_.getItemK(h.itemId, p, c);
         for (size_t l = 0; l < var_k.size(); ++l) {
           if (std::isnan(var_k[l])) {skip_profile[p] = true;}
         }
@@ -420,23 +468,75 @@ void rttovcpp_interface(const GeoVaLs & geovals, const ioda::ObsSpace & odb_,
 
 // -----------------------------------------------------------------------------
 
-std::vector<RttovHydrometeor> rttovcpp_activeHydrometeors(
-                        const bool useHydrometeors,
-                        const std::vector<std::string> & hydrometeorVars) {
-  // JEDI hydrometeor variable names with RTTOV Jacobians
-  static const std::map<std::string, rttov::itemIdType> hydroItemIds = {
-    {"mixing_ratio_of_cloud_liquid_water", rttov::MW_CLW},
-    {"mixing_ratio_of_cloud_ice",          rttov::MW_CIW},
-    {"mixing_ratio_of_rain",               rttov::MW_RAIN},
-    {"mixing_ratio_of_snow",               rttov::MW_SNOW},
-    {"mixing_ratio_of_graupel",            rttov::MW_GRAUPEL}
-  };
+RttovHydroConfig rttovcpp_hydroConfig(const ObsRadianceRTTOVCPPParameters & parameters) {
+  RttovHydroConfig hydro;
+  hydro.use = parameters.useHydrometeors.value();
+  hydro.zeroTLAD = parameters.zeroHydroTLAD.value();
 
+  std::string region = parameters.hydroRegion.value();
+  std::transform(region.begin(), region.end(), region.begin(),
+                 [](unsigned char ch) {return std::tolower(ch);});
+  if (region == "mw") {
+    hydro.region = RttovHydroRegion::MW;
+  } else if (region == "ir") {
+    hydro.region = RttovHydroRegion::IR;
+  } else {
+    throw eckit::BadValue("RTTOVCPP: 'hydrometeor spectral region' must be 'mw' or 'ir', got '"
+                          + parameters.hydroRegion.value() + "'", Here());
+  }
+
+  const std::vector<std::string> & listed = parameters.hydrometeors.value();
+  if (!hydro.use) {
+    if (!listed.empty()) {
+      oops::Log::warning() << "RTTOVCPP: 'hydrometeor variables' is set but 'use hydrometeors'"
+                           << " is false; running clear-sky" << std::endl;
+    }
+    return hydro;
+  }
+
+  if (hydro.zeroTLAD && hydro.region == RttovHydroRegion::IR) {
+    oops::Log::warning() << "RTTOVCPP: 'zero hydrometeor tlad' applies to MW only;"
+                         << " ignored for IR" << std::endl;
+    hydro.zeroTLAD = false;
+  }
+
+  std::size_t nhydro = 0;
+  for (const std::string & name : listed) {
+    if (contains(hydro.vars, name)) continue;  // listed twice
+    if (name == rttovCloudFractionName() || hasHydroType(hydro.region, name)) {
+      hydro.vars.push_back(name);
+      if (name != rttovCloudFractionName()) ++nhydro;
+    } else if (hydro.region == RttovHydroRegion::IR &&
+               hasHydroType(RttovHydroRegion::MW, name)) {
+      oops::Log::warning() << "RTTOVCPP: '" << name << "' has no IR optical properties in"
+                           << " RTTOV; it is ignored for IR" << std::endl;
+    } else {
+      std::string known;
+      for (const HydroType & t : hydroTypes(hydro.region)) known += " " + t.varName;
+      oops::Log::warning() << "RTTOVCPP: unrecognised hydrometeor variable '" << name
+                           << "' is ignored. Recognised:" << known << " "
+                           << rttovCloudFractionName() << std::endl;
+    }
+  }
+
+  if (!contains(hydro.vars, rttovCloudFractionName())) {
+    oops::Log::warning() << "RTTOVCPP: '" << rttovCloudFractionName() << "' is not listed;"
+                         << " RTTOV cloud fraction (hydro_frac) is set to zero" << std::endl;
+  }
+  if (nhydro == 0) {
+    oops::Log::warning() << "RTTOVCPP: no usable hydrometeor variable listed;"
+                         << " all hydrometeor concentrations are zero" << std::endl;
+  }
+  return hydro;
+}
+
+// -----------------------------------------------------------------------------
+
+std::vector<RttovHydrometeor> rttovcpp_activeHydrometeors(const RttovHydroConfig & hydro) {
   std::vector<RttovHydrometeor> active;
-  if (!useHydrometeors) return active;
-  for (const std::string & varName : hydrometeorVars) {
-    const auto it = hydroItemIds.find(varName);
-    if (it != hydroItemIds.end()) active.push_back({varName, it->second});
+  if (!hydro.use) return active;
+  for (const HydroType & t : hydroTypes(hydro.region)) {
+    if (contains(hydro.vars, t.varName)) active.push_back({t.varName, t.itemId});
   }
   return active;
 }
@@ -457,6 +557,7 @@ std::vector<RttovHydrometeor> rttovcpp_activeHydrometeors(
  * \param[inout] d       ObsDiagnostics object in which YDiag fields are stored
  * \param[in]  channels_ Vector of channel indices for the sensor
  * \param[in]  nlevels   Number of vertical levels in the model/RTTOV setup
+ * \param[in]  hydro     All-sky settings; adds hydrometeor Jacobian diagnostics
  *
  */
 
@@ -464,8 +565,7 @@ std::vector<RttovHydrometeor> rttovcpp_activeHydrometeors(
                         ObsDiagnostics & d,
                         const std::vector<int> channels_,
                         std::size_t & nlevels,
-                        const bool useHydrometeors,
-                        const std::vector<std::string> & hydrometeorVars) {
+                        const RttovHydroConfig & hydro) {
     std::size_t nprofiles = geovals.nlocs();
     std::size_t nchannels = aRttov_.getNchannels();
     // handle ydiag
@@ -485,12 +585,11 @@ std::vector<RttovHydrometeor> rttovcpp_activeHydrometeors(
 
     // Add hydrometeor Jacobians if useHydrometeors is enabled
     std::map<std::string, rttov::itemIdType> hydroDiagItemIds;
-    for (const RttovHydrometeor & hydro :
-         rttovcpp_activeHydrometeors(useHydrometeors, hydrometeorVars)) {
-      const std::string diagName = "brightness_temperature_jacobian_" + hydro.varName +
+    for (const RttovHydrometeor & h : rttovcpp_activeHydrometeors(hydro)) {
+      const std::string diagName = "brightness_temperature_jacobian_" + h.varName +
                                    "_wrt_dry_air";
       ydiag_varnames_3d.push_back(diagName);
-      hydroDiagItemIds[diagName] = hydro.itemId;
+      hydroDiagItemIds[diagName] = h.itemId;
     }
 
     // combine 2d and 3d variables to ydiag_varnames

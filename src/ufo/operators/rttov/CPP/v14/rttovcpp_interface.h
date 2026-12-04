@@ -22,6 +22,8 @@
 #include "ufo/GeoVaLs.h"
 #include "ufo/ObsBias.h"
 #include "ufo/ObsDiagnostics.h"
+#include "ufo/operators/rttov/CPP/ObsRadianceRTTOVCPPHydro.h"
+#include "ufo/operators/rttov/CPP/ObsRadianceRTTOVCPPParameters.h"
 
 #include "rttov/wrapper/RttovProfile.h"
 #include "rttov/wrapper/RttovSafe.h"
@@ -46,16 +48,18 @@ struct RttovHydrometeor {
   rttov::itemIdType itemId;
 };
 
-/// Returns the hydrometeors in \p hydrometeorVars that have RTTOV Jacobians
-/// (cloud fraction and unrecognized names are skipped). Empty if \p useHydrometeors is false.
-std::vector<RttovHydrometeor> rttovcpp_activeHydrometeors(
-                        const bool useHydrometeors,
-                        const std::vector<std::string> & hydrometeorVars);
+/// Reads and validates the all-sky YAML options. Warns about, and drops, hydrometeor
+/// names that RTTOV cannot use in the chosen spectral region, and warns when cloud
+/// fraction is not listed (RTTOV's hydro_frac would then be zero).
+RttovHydroConfig rttovcpp_hydroConfig(const ObsRadianceRTTOVCPPParameters & parameters);
+
+/// Returns the hydrometeors in \p hydro.vars that have RTTOV Jacobians in the chosen
+/// spectral region (cloud fraction is skipped). Empty if all-sky is off.
+std::vector<RttovHydrometeor> rttovcpp_activeHydrometeors(const RttovHydroConfig & hydro);
 
 void rttovcpp_interface(const GeoVaLs &, const ioda::ObsSpace & odb_,
                         rttov::RttovSafe & aRttov_,
-                        const bool useHydrometeors,
-                        const std::vector<std::string> & hydrometeorVars,
+                        const RttovHydroConfig & hydro,
                         const std::string CoefFileName,
                         const std::string HydrotableName,
                         const std::vector<int> channels_, std::size_t & nlevels,
@@ -64,7 +68,7 @@ void rttovcpp_interface(const GeoVaLs &, const ioda::ObsSpace & odb_,
 void rttovcpp_setYdiag(const GeoVaLs &, rttov::RttovSafe & aRttov_,
                       ObsDiagnostics & d,
                       const std::vector<int> channels_, std::size_t & nlevels,
-                      const bool useHydrometeors, const std::vector<std::string> &);
+                      const RttovHydroConfig & hydro);
 
 // -----------------------------------------------------------------------------
 

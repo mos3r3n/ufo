@@ -35,8 +35,7 @@ ObsRadianceRTTOVCPP::ObsRadianceRTTOVCPP(const ioda::ObsSpace & odb,
   // Fields to be requested from getvalues and stored in geovals
   // need to be consistent with those defined in ufo_variables_mod.F90
   //-----------------------------------------------------------------------------
-  useHydrometeors_ = parameters.useHydrometeors.value();
-  hydrometeorVars_ = parameters.hydrometeors.value();
+  hydro_ = rttovcpp_hydroConfig(parameters);
 
   // 1. Always push the base clear-sky variables
   const std::vector<std::string> vv_clr{
@@ -59,8 +58,9 @@ ObsRadianceRTTOVCPP::ObsRadianceRTTOVCPP(const ioda::ObsSpace & odb,
   }
 
   // 2. Conditionally push the extra variables if all-sky is enabled
-  if (useHydrometeors_) {
-    for (const auto& var : hydrometeorVars_) {
+  //    (only names RTTOV can use, plus cloud fraction; see rttovcpp_hydroConfig)
+  if (hydro_.use) {
+    for (const auto& var : hydro_.vars) {
        varin_.push_back(var);
     }
   }
@@ -77,7 +77,7 @@ ObsRadianceRTTOVCPP::ObsRadianceRTTOVCPP(const ioda::ObsSpace & odb,
   oops::Log::trace() << "RTTOV Coef file: " << CoefFileName << std::endl;
 
   // Define the full path to the hydrotable file
-  if (useHydrometeors_) {
+  if (hydro_.use) {
     HydrotableName = CoefPath + sep + "rttov_hydrotable_" + SensorID + ".dat";
     oops::Log::trace() << "RTTOV Hydrotable file: " << HydrotableName << std::endl;
   } else {
@@ -101,11 +101,10 @@ void ObsRadianceRTTOVCPP::simulateObs(const GeoVaLs & geovals, ioda::ObsVector &
   std::size_t nprofiles = geovals.nlocs();
   std::vector<bool>  skip_profile;
 
-  ufo::rttovcpp_interface(geovals, odb_, aRttov_, useHydrometeors_, hydrometeorVars_,
+  ufo::rttovcpp_interface(geovals, odb_, aRttov_, hydro_,
                           CoefFileName, HydrotableName, channels_,
                           nlevels, skip_profile);
-  ufo::rttovcpp_setYdiag(geovals, aRttov_, d, channels_, nlevels, useHydrometeors_,
-                         hydrometeorVars_);
+  ufo::rttovcpp_setYdiag(geovals, aRttov_, d, channels_, nlevels, hydro_);
 
 // ------------------------------------------------------------------------
 // Obtain calculated brightness temperature for all profiles/channels

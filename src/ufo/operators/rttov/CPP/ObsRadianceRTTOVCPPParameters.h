@@ -33,6 +33,19 @@ class ObsRadianceRTTOVCPPParameters : public ObsOperatorParametersBase {
 
   oops::Parameter<bool> useHydrometeors{"use hydrometeors", false, this};
   oops::Parameter<std::vector<std::string>> hydrometeors{"hydrometeor variables", {}, this};
+  oops::Parameter<std::string> hydroRegion
+    {"hydrometeor spectral region",
+     "Hydrometeor optical properties to use: 'mw' (rain, snow, graupel, cloud liquid water "
+     "and cloud ice) or 'ir' (cloud liquid water with parameterised Deff and Baran cloud ice). "
+     "The hydrotable file rttov_hydrotable_<SensorID>.dat in CoefPath must match.",
+     "mw",
+     this};
+  oops::Parameter<bool> zeroHydroTLAD
+    {"zero hydrometeor tlad",
+     "Give non-zero hydrometeor TL/AD sensitivity in layers where the background has no "
+     "hydrometeor (RTTOV opts%scatt%zero_hydro_tlad). MW only.",
+     false,
+     this};
 };
 
 }  // namespace ufo
