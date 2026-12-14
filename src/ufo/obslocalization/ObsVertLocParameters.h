@@ -58,6 +58,14 @@ class ObsVertLocParameters : public ObsLocalizationParametersBase {
                        "value of the constant vertical coordinate",
                        util::missingValue<float>(), this};
 
+  /// Vertical coordinate per channel: read "ioda vertical coordinate" from
+  /// "ioda vertical coordinate group" for each channel of the assimilated variables (e.g.
+  /// DerivedMetaData/pressureAtPeakOfWeightingFunction filled from the CRTM ObsDiagnostic
+  /// pressure_at_peak_of_weightingfunction), so that each channel is localized at its own
+  /// height. Observations with a missing coordinate get no weight. "max nobs" is not used.
+  oops::Parameter<bool> channelDependentVcoord{"channel dependent vertical coordinate",
+                        "vertical coordinate given per channel", false, this};
+
   /// returns distance between points \p p1 and \p p2
   double distance(const double & vCoord1, const double & vCoord2) const {
       return std::abs(vCoord1 - vCoord2);

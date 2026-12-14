@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -17,11 +18,15 @@
 #include <vector>
 
 #include "eckit/config/Configuration.h"
+#include "eckit/exception/Exceptions.h"
 #include "eckit/geometry/Point3.h"
 
 #include "ioda/ObsSpace.h"
 #include "ioda/ObsVector.h"
 
+#include "oops/base/ObsVariables.h"
+#include "oops/generic/gc99.h"
+#include "oops/generic/soar.h"
 #include "oops/util/missingValues.h"
 
 #include "ufo/obslocalization/ObsLocalizationBase.h"
@@ -65,12 +70,20 @@ class ObsVertLocalization: public ObsLocalizationBase<ITERATOR> {
                                 ioda::ObsVector & locvector,
                                 const LocalObs & localobs) const;
 
+  /// Localization with a vertical coordinate per channel ("channel dependent vertical
+  /// coordinate"): multiplies \p locvector entry by entry.
+  void localizePerChannel(const ITERATOR &, ioda::ObsVector & locvector) const;
+
+  /// Localization factor for a vertical distance (0 outside the lengthscale).
+  double localizationFactor(double distance) const;
+
   /// Get the lengthscale specified in the parameters.
   double lengthscale() const {return options_.lengthscale;}
 
  private:
   ObsVertLocParameters options_;
   std::vector<float> vCoord_;
+  std::vector<std::vector<double>> vCoordCh_;   ///< [channel][location], per-channel coordinate
 
   void print(std::ostream &) const override;
 
@@ -91,7 +104,29 @@ ObsVertLocalization<ITERATOR>::ObsVertLocalization(const eckit::Configuration & 
   distName_ = obsspace.distribution()->name();
 
   // Get vertical coordinate of all observations.
-  if (options_.assignConstantVcoordToObs.value()) {
+  if (options_.channelDependentVcoord.value()) {
+    const oops::ObsVariables & vars = obsspace.assimvariables();
+    const std::vector<int> & channels = vars.channels();
+    if (channels.empty() || channels.size() != vars.size()) {
+      throw eckit::BadParameter("ObsVertLocalization: channel dependent vertical coordinate "
+                                "needs channel variables (e.g. brightnessTemperature)", Here());
+    }
+    const double missing = util::missingValue<double>();
+    vCoordCh_.resize(channels.size());
+    for (size_t jch = 0; jch < channels.size(); ++jch) {
+      obsspace.get_db(options_.iodaVerticalCoordinateGroup, options_.iodaVerticalCoordinate,
+                      vCoordCh_[jch], {channels[jch]});
+      if (options_.logTransform.value()) {
+        for (double & v : vCoordCh_[jch]) {
+          if (v == missing || !std::isfinite(v) || v < 0.0) {
+            v = missing;
+          } else {
+            v = std::log(v == 0.0 ? FLT_EPSILON : v);
+          }
+        }
+      }
+    }
+  } else if (options_.assignConstantVcoordToObs.value()) {
     vCoord_.resize(obsspace.nlocs(), options_.constantVcoordValue.value() );
   } else {
     obsspace.get_db(options_.iodaVerticalCoordinateGroup, options_.iodaVerticalCoordinate, vCoord_);
@@ -110,6 +145,11 @@ template<typename ITERATOR>
 void ObsVertLocalization<ITERATOR>::computeLocalization(const ITERATOR & i,
                                                  ioda::ObsVector & locvector) const {
   oops::Log::trace() << "ObsVertLocalization::computeLocalization" << std::endl;
+
+  if (options_.channelDependentVcoord.value()) {
+    localizePerChannel(i, locvector);
+    return;
+  }
 
   // get the set of local observations using the lengthscale given in the
   // config file options.
@@ -244,6 +284,64 @@ ObsVertLocalization<ITERATOR>::getLocalObs(const ITERATOR & i,
   }
 
   return localobs;
+}
+
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+double ObsVertLocalization<ITERATOR>::localizationFactor(double distance) const {
+  const double ls = options_.lengthscale;
+  if (distance >= ls) return 0.0;
+  const std::string & fn = options_.localizationFunction.value();
+  if (fn == "Box Car") return 1.0;
+  if (fn == "Gaspari Cohn") return oops::gc99(distance / ls);
+  if (fn == "SOAR") {
+    if (options_.SOARexpDecayH == util::missingValue<double>()) {
+      throw eckit::BadParameter("soar decay parameter is not specified");
+    }
+    return oops::soar(distance * options_.SOARexpDecayH);
+  }
+  throw eckit::BadParameter("Vertical correlation function not recognized " + fn);
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+void ObsVertLocalization<ITERATOR>::localizePerChannel(const ITERATOR & i,
+                                                       ioda::ObsVector & locvector) const {
+  oops::Log::trace() << "ObsVertLocalization::localizePerChannel" << std::endl;
+  if (options_.lengthscale <= 0.0) {
+    throw eckit::BadParameter("vertical lengthscale parameter should be > 0.0");
+  }
+  if (distName_ != "Halo" && distName_ != "InefficientDistribution") {
+    throw eckit::BadParameter("Can not use ObsVertLocalization with distribution=" + distName_);
+  }
+  const double missing = util::missingValue<double>();
+  const size_t nvars = locvector.nvars();
+  ASSERT(nvars == vCoordCh_.size());
+  const size_t nlocs = nvars > 0 ? locvector.size() / nvars : 0;
+
+  eckit::geometry::Point3 refPoint = *i;
+  double vAt = refPoint[2];
+  if (options_.logTransform.value()) {
+    if (vAt == 0) { vAt = FLT_EPSILON; }
+    vAt = std::log(vAt);
+  }
+  for (size_t jloc = 0; jloc < nlocs; ++jloc) {
+    for (size_t jvar = 0; jvar < nvars; ++jvar) {
+      const size_t idx = jvar + jloc * nvars;
+      if (locvector[idx] == missing) continue;
+      const double vc = vCoordCh_[jvar][jloc];
+      const double fac = (vc == missing) ? 0.0 :
+                         localizationFactor(options_.distance(vAt, vc));
+      if (fac > 0.0) {
+        locvector[idx] *= fac;
+      } else {
+        locvector[idx] = missing;   // outside the localization: no weight
+      }
+    }
+  }
 }
 
 // -----------------------------------------------------------------------------

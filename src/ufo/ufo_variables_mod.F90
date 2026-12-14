@@ -119,6 +119,7 @@ character(len=MAXVARLEN), public, parameter :: var_total_transmit= "toa_total_tr
 character(len=MAXVARLEN), public, parameter :: var_lvl_transmit= "transmittances_of_atmosphere_layer"
 character(len=MAXVARLEN), public, parameter :: var_lvl_weightfunc= "weightingfunction_of_atmosphere_layer"
 character(len=MAXVARLEN), public, parameter :: var_pmaxlev_weightfunc= "pressure_level_at_peak_of_weightingfunction"
+character(len=MAXVARLEN), public, parameter :: var_pmax_weightfunc= "pressure_at_peak_of_weightingfunction"
 character(len=MAXVARLEN), public, parameter :: var_tsavg5      = "average_surface_temperature_within_field_of_view"
 character(len=MAXVARLEN), public, parameter :: var_sea_fric_vel    = "friction_velocity_over_water"
 character(len=MAXVARLEN), public, parameter :: var_obk_length      = "obukhov_length"

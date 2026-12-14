@@ -350,6 +350,46 @@ do jvar = 1, hofxdiags%nvar
             deallocate(Tao)
             deallocate(Wfunc)
 
+         ! variable: pressure_at_peak_of_weightingfunction_CH [Pa] (nval=1)
+         ! same weighting function as above; returns the pressure (log-mean of the two
+         ! bounding layers) at its peak instead of the layer index
+         case (var_pmax_weightfunc)
+            hofxdiags%geovals(jvar)%nval = 1
+            allocate(hofxdiags%geovals(jvar)%vals(hofxdiags%geovals(jvar)%nval,n_Profiles))
+            hofxdiags%geovals(jvar)%vals = missing
+            allocate(TmpVar(n_Profiles))
+            allocate(Tao(n_Layers))
+            allocate(Wfunc(n_Layers))
+            call obsspace_get_db(obss, "MetaData", "sensorZenithAngle"//angle_hf, TmpVar)
+            do jprofile = 1, n_Profiles
+               if (.not.Options(jprofile)%Skip_Profile) then
+                  secant_term = one/cos(TmpVar(jprofile)*deg2rad)
+                  total_od = 0.0
+                  do jlevel = 1, n_Layers
+                     total_od = total_od + rts(jchannel,jprofile) % layer_optical_depth(jlevel)
+                     Tao(jlevel) = exp(-min(limit_exp,total_od*secant_term))
+                  end do
+                  do jlevel = n_Layers-1, 1, -1
+                     Wfunc(jlevel) = &
+                        abs( (Tao(jlevel+1)-Tao(jlevel))/ &
+                             (log(atm(jprofile)%pressure(jlevel+1))- &
+                              log(atm(jprofile)%pressure(jlevel))) )
+                  end do
+                  wfunc_max = -999.0
+                  do jlevel = n_Layers-1, 1, -1
+                     if (Wfunc(jlevel) > wfunc_max) then
+                        wfunc_max = Wfunc(jlevel)
+                        ! CRTM pressures are in hPa
+                        hofxdiags%geovals(jvar)%vals(1,jprofile) = 100.0_kind_real * &
+                           sqrt(atm(jprofile)%pressure(jlevel) * atm(jprofile)%pressure(jlevel+1))
+                     endif
+                  enddo
+               end if
+            end do
+            deallocate(TmpVar)
+            deallocate(Tao)
+            deallocate(Wfunc)
+
          case default
 !           write(err_msg,*) 'ufo_radiancecrtm_simobs: //&
 !                             & ObsDiagnostic is unsupported, ', &
