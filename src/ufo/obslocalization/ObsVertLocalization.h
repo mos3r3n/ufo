@@ -116,13 +116,6 @@ ObsVertLocalization<ITERATOR>::ObsVertLocalization(const eckit::Configuration & 
     for (size_t jch = 0; jch < channels.size(); ++jch) {
       obsspace.get_db(options_.iodaVerticalCoordinateGroup, options_.iodaVerticalCoordinate,
                       vCoordCh_[jch], {channels[jch]});
-      if (options_.pressureToHeightScaleHeight.value() != boost::none) {
-        const double hs = *options_.pressureToHeightScaleHeight.value();
-        for (double & v : vCoordCh_[jch]) {
-          v = (v == missing || !std::isfinite(v) || v <= 0.0) ? missing
-                                                             : hs * std::log(101325.0 / v);
-        }
-      }
       if (options_.logTransform.value()) {
         for (double & v : vCoordCh_[jch]) {
           if (v == missing || !std::isfinite(v) || v < 0.0) {
@@ -137,13 +130,6 @@ ObsVertLocalization<ITERATOR>::ObsVertLocalization(const eckit::Configuration & 
     vCoord_.resize(obsspace.nlocs(), options_.constantVcoordValue.value() );
   } else {
     obsspace.get_db(options_.iodaVerticalCoordinateGroup, options_.iodaVerticalCoordinate, vCoord_);
-    if (options_.pressureToHeightScaleHeight.value() != boost::none) {
-      const float fmissing = util::missingValue<float>();
-      const double hs = *options_.pressureToHeightScaleHeight.value();
-      for (float & v : vCoord_) {
-        if (v != fmissing && v > 0.0f) v = static_cast<float>(hs * std::log(101325.0 / v));
-      }
-    }
   }
   if (options_.logTransform.value()) {
     for (unsigned int jj = 0; jj < vCoord_.size(); ++jj) {

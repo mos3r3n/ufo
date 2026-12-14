@@ -66,14 +66,6 @@ class ObsVertLocParameters : public ObsLocalizationParametersBase {
   oops::Parameter<bool> channelDependentVcoord{"channel dependent vertical coordinate",
                         "vertical coordinate given per channel", false, this};
 
-  /// Convert an observation vertical coordinate given as pressure [Pa] to height [m],
-  /// z = H ln(101325 / p) with this scale height H [m], e.g. when the model's 3D iterator
-  /// gives height (MPAS-JEDI) but the coordinate is a pressure (peak of the weighting
-  /// function). Applied before "apply log transformation".
-  oops::OptionalParameter<double> pressureToHeightScaleHeight{
-                        "convert pressure to height with scale height",
-                        "scale height [m] to convert a pressure coordinate to height", this};
-
   /// returns distance between points \p p1 and \p p2
   double distance(const double & vCoord1, const double & vCoord2) const {
       return std::abs(vCoord1 - vCoord2);
