@@ -231,6 +231,8 @@ set ( filters_files
       obsfunctions/HydrometeorCheckATMS.h
       obsfunctions/HydrometeorCheckAMSUAclr.cc
       obsfunctions/HydrometeorCheckAMSUAclr.h
+      obsfunctions/HeightFromPressure.cc
+      obsfunctions/HeightFromPressure.h
       obsfunctions/ImpactHeight.cc
       obsfunctions/ImpactHeight.h
       obsfunctions/InterChannelConsistencyCheck.cc
