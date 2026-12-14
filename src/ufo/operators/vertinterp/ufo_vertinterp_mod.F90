@@ -385,7 +385,14 @@ subroutine vertinterp_simobs_(self, geovals, obss, nvars, nlocs, hofx)
     do iobsvar = 1, size(self%obsvarindices)
       ivar = self%obsvarindices(iobsvar)
       do iobs = 1, nlocs
-        hofx(ivar,iobs) = hofx(ivar,iobs) * scaling_field(iobs)
+        ! keep missing values missing: missing * factor overflows to -Inf in single precision
+        if (hofx(ivar,iobs) /= missing) then
+          if (scaling_field(iobs) /= missing) then
+            hofx(ivar,iobs) = hofx(ivar,iobs) * scaling_field(iobs)
+          else
+            hofx(ivar,iobs) = missing
+          endif
+        endif
       enddo
     enddo
   endif
