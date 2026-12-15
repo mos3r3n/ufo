@@ -46,6 +46,14 @@ class ObsVertLocalization: public ObsLocalizationBase<ITERATOR> {
   void computeLocalization(const ITERATOR &,
                            ioda::ObsVector & locvector) const override;
 
+  /// Sparse form: filters the local observations of the previous localizations and multiplies
+  /// their factors, as the dense form does. Not available as the first localization of an obs
+  /// space (it would select among all observations) or with "max nobs" (a selection over all
+  /// observations): returns false, and the dense form is used.
+  bool computeLocalizationSparse(const ITERATOR &, std::vector<size_t> & index,
+                                 std::vector<double> & value, bool select,
+                                 size_t & size) const override;
+
  protected:
   struct LocalObs {
     /// The list of indexes for ObsVector pointing to the valid local obs.
@@ -84,6 +92,7 @@ class ObsVertLocalization: public ObsLocalizationBase<ITERATOR> {
   ObsVertLocParameters options_;
   std::vector<float> vCoord_;
   std::vector<std::vector<double>> vCoordCh_;   ///< [channel][location], per-channel coordinate
+  size_t nvars_ = 0;   ///< variables per location in the ObsVector (assimilated variables)
 
   void print(std::ostream &) const override;
 
@@ -99,6 +108,7 @@ ObsVertLocalization<ITERATOR>::ObsVertLocalization(const eckit::Configuration & 
   : options_()
 {
   options_.validateAndDeserialize(config);
+  nvars_ = obsspace.assimvariables().size();
   // check that this distribution supports local obs space
   // TODO(travis) this has been moved to computeLocalization as a quick fix for a bug.
   distName_ = obsspace.distribution()->name();
@@ -286,6 +296,53 @@ ObsVertLocalization<ITERATOR>::getLocalObs(const ITERATOR & i,
   return localobs;
 }
 
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+bool ObsVertLocalization<ITERATOR>::computeLocalizationSparse(const ITERATOR & i,
+                                                          std::vector<size_t> & index,
+                                                          std::vector<double> & value,
+                                                          bool select, size_t & size) const {
+  oops::Log::trace() << "ObsVertLocalization::computeLocalizationSparse" << std::endl;
+  if (select || options_.maxnobs.value() != boost::none) return false;
+  if (options_.lengthscale <= 0.0) {
+    throw eckit::BadParameter("vertical lengthscale parameter should be > 0.0");
+  }
+  if (distName_ != "Halo" && distName_ != "InefficientDistribution") {
+    throw eckit::BadParameter("Can not use ObsVertLocalization with distribution=" + distName_);
+  }
+  const double missing = util::missingValue<double>();
+  const bool perChannel = options_.channelDependentVcoord.value();
+  const size_t nvars = perChannel ? vCoordCh_.size() : nvars_;
+  const size_t nlocs = perChannel ? (vCoordCh_.empty() ? 0 : vCoordCh_[0].size())
+                                  : vCoord_.size();
+  size = nlocs * nvars;
+
+  eckit::geometry::Point3 refPoint = *i;
+  double vAt = refPoint[2];
+  if (options_.logTransform.value()) {
+    if (vAt == 0) { vAt = FLT_EPSILON; }
+    vAt = std::log(vAt);
+  }
+  size_t kept = 0;
+  for (size_t jj = 0; jj < index.size(); ++jj) {
+    const size_t jloc = index[jj] / nvars;
+    const size_t jvar = index[jj] % nvars;
+    const double vc = perChannel ? vCoordCh_[jvar][jloc] : static_cast<double>(vCoord_[jloc]);
+    if (perChannel && vc == missing) continue;
+    const double dist = options_.distance(vAt, vc);
+    if (!(dist < options_.lengthscale)) continue;   // outside the localization
+    const double fac = localizationFactor(dist);
+    if (!(fac > 0.0) || !(value[jj] * fac > 0.0)) continue;
+    index[kept] = index[jj];
+    value[kept] = value[jj] * fac;
+    ++kept;
+  }
+  index.resize(kept);
+  value.resize(kept);
+  return true;
+}
 
 // -----------------------------------------------------------------------------
 

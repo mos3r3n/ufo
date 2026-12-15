@@ -33,6 +33,7 @@ class ObsHorLocSOAR: public ufo::ObsHorLocalization<ITERATOR> {
 
   double computeLocalization(const eckit::geometry::Point3 &,
                              const eckit::geometry::Point3 &) const override;
+
  protected:
   /// Compute SOAR localization using the set of \p localobs and save localization
   /// values in \p locvector.
@@ -40,6 +41,11 @@ class ObsHorLocSOAR: public ufo::ObsHorLocalization<ITERATOR> {
   void localizeLocalObs(const ITERATOR &,
                         ioda::ObsVector & locvector,
                         const LocalObs_ & localobs) const override;
+
+  /// Factor of a local observation (sparse form): as localizeLocalObs
+  double localFactor(double distance, double lengthscale) const override {
+    return oops::soar(distance * options_.SOARexpDecayH);
+  }
 
  private:
   void print(std::ostream &) const override;

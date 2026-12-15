@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 #include <boost/noncopyable.hpp>
 
 #include "eckit/config/Configuration.h"
@@ -44,6 +45,20 @@ class ObsLocalizationBase : public util::Printable,
     // we are providing a default implementation.
     ABORT("computeLocalization(Point3,Point3) not implemented for this ObsLocalization class");
     return 0.0;}
+
+  /// Sparse form of computeLocalization for the local ensemble solvers: the local observations
+  /// of \p point as ObsVector element indices (increasing, jvar + jloc * nvars) and their
+  /// factors in \p value, without touching the other observations. \p select: true for the
+  /// first localization of an obs space (the list is filled from scratch), false for the next
+  /// ones (the list from the previous ones is filtered and its factors multiplied, as in the
+  /// dense form). \p size: the length of the dense ObsVector (for a consistency check).
+  /// Returns false if not available (e.g. a localization that needs all observations); the
+  /// caller then uses the dense form for that obs space.
+  virtual bool computeLocalizationSparse(const ITERATOR & point, std::vector<size_t> & index,
+                                         std::vector<double> & value, bool select,
+                                         size_t & size) const {
+    return false;
+  }
 };
 
 // =============================================================================

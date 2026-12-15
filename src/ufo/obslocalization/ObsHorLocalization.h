@@ -58,6 +58,13 @@ class ObsHorLocalization: public ObsLocalizationBase<ITERATOR> {
   double computeLocalization(const eckit::geometry::Point3 &,
                              const eckit::geometry::Point3 &) const override;
 
+  /// Sparse form: the local observations from the search (KD-tree or brute force) and their
+  /// factors (localFactor), sorted by ObsVector index. Like the dense form it replaces the
+  /// factors of any previous localization.
+  bool computeLocalizationSparse(const ITERATOR &, std::vector<size_t> & index,
+                                 std::vector<double> & value, bool select,
+                                 size_t & size) const override;
+
  protected:
   struct LocalObs {
     /// The list of indexes for ObsVector pointing to the valid local obs.
@@ -85,6 +92,9 @@ class ObsHorLocalization: public ObsLocalizationBase<ITERATOR> {
   /// Get the lengthscale specified in the parameters.
   double lengthscale() const {return options_.lengthscale;}
 
+  /// Factor of a local observation at \p distance (as set by localizeLocalObs): 1 (box car)
+  virtual double localFactor(double distance, double lengthscale) const {return 1.0;}
+
  private:
   ObsHorLocParameters options_;
 
@@ -99,6 +109,7 @@ class ObsHorLocalization: public ObsLocalizationBase<ITERATOR> {
   std::unique_ptr<KDTree> kd_;
   std::vector<float> lats_;
   std::vector<float> lons_;
+  size_t nvars_;   ///< variables per location in the ObsVector (assimilated variables)
 
   /// TODO(travis) distribution name is needed for temporary fix, should be removed eventually
   std::string distName_;
@@ -118,6 +129,7 @@ template<typename ITERATOR>
 ObsHorLocalization<ITERATOR>::ObsHorLocalization(const eckit::Configuration & config,
                                               ioda::ObsSpace & obsspace)
   : options_(), lats_(obsspace.nlocs()), lons_(obsspace.nlocs()),
+    nvars_(obsspace.assimvariables().size()),
     cachepoint_(-999, -999), cachelocvector_(obsspace)
 {
   options_.deserialize(config);
@@ -181,6 +193,39 @@ void ObsHorLocalization<ITERATOR>::computeLocalization(const ITERATOR & i,
   // Reassign cached values
   cachelocvector_ = locvector;
   cachepoint_ = refpoint2D;
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+bool ObsHorLocalization<ITERATOR>::computeLocalizationSparse(const ITERATOR & i,
+                                                         std::vector<size_t> & index,
+                                                         std::vector<double> & value,
+                                                         bool select, size_t & size) const {
+  oops::Log::trace() << "ObsHorLocalization::computeLocalizationSparse" << std::endl;
+  size = lons_.size() * nvars_;
+  const LocalObs & localobs = getLocalObs(i, options_.lengthscale);
+  std::vector<std::pair<size_t, double>> loc;
+  loc.reserve(localobs.index.size());
+  for (size_t jlocal = 0; jlocal < localobs.index.size(); ++jlocal) {
+    loc.emplace_back(static_cast<size_t>(localobs.index[jlocal]),
+                     localFactor(localobs.distance[jlocal], localobs.lengthscale));
+  }
+  std::sort(loc.begin(), loc.end(),
+            [](const std::pair<size_t, double> & a, const std::pair<size_t, double> & b) {
+              return a.first < b.first;});
+  // as the dense form: the factors of any previous localization are replaced
+  index.clear();
+  value.clear();
+  index.reserve(loc.size() * nvars_);
+  value.reserve(loc.size() * nvars_);
+  for (const auto & lv : loc) {
+    for (size_t jvar = 0; jvar < nvars_; ++jvar) {
+      index.push_back(jvar + lv.first * nvars_);
+      value.push_back(lv.second);
+    }
+  }
+  return true;
 }
 
 // -----------------------------------------------------------------------------

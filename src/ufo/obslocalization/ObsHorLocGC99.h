@@ -41,6 +41,11 @@ class ObsHorLocGC99: public ufo::ObsHorLocalization<ITERATOR> {
                         ioda::ObsVector & locvector,
                         const LocalObs_ &) const override;
 
+  /// Factor of a local observation (sparse form): as localizeLocalObs
+  double localFactor(double distance, double lengthscale) const override {
+    return oops::gc99(distance / lengthscale);
+  }
+
  private:
   void print(std::ostream &) const override;
 };

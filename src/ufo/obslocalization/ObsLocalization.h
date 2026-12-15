@@ -10,6 +10,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <vector>
 
 #include "eckit/config/Configuration.h"
 
@@ -32,6 +33,11 @@ class ObsLocalization : public util::Printable {
   void computeLocalization(const ITERATOR &, ioda::ObsVector &) const;
   double computeLocalization(const eckit::geometry::Point3 &,
                              const eckit::geometry::Point3 &) const;
+  /// Sparse form (see ObsLocalizationBase::computeLocalizationSparse)
+  bool computeLocalizationSparse(const ITERATOR & iter, std::vector<size_t> & index,
+                                 std::vector<double> & value, bool select, size_t & size) const {
+    return obsloc_->computeLocalizationSparse(iter, index, value, select, size);
+  }
 
  private:
   void print(std::ostream &) const override;
