@@ -415,6 +415,8 @@ subroutine vertinterp_simobs_tl_(self, geovals, obss, nvars, nlocs, hofx)
       do iobs = 1, nlocs
         if (hofx(ivar,iobs) /= missing .and. self%scaling_field(iobs) /= missing) then
           hofx(ivar,iobs) = hofx(ivar,iobs) * self%scaling_field(iobs)
+        else
+          hofx(ivar,iobs) = missing
         endif
       enddo
     endif
@@ -460,6 +462,8 @@ subroutine vertinterp_simobs_ad_(self, geovals, obss, nvars, nlocs, hofx_in)
       do iobs = 1, nlocs
         if (hofx(ivar,iobs) /= missing .and. self%scaling_field(iobs) /= missing) then
           hofx(ivar,iobs) = hofx(ivar,iobs) * self%scaling_field(iobs)
+        else
+          hofx(ivar,iobs) = missing
         endif
       enddo
     endif
