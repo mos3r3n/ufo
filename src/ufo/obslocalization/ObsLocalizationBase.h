@@ -59,6 +59,14 @@ class ObsLocalizationBase : public util::Printable,
                                          size_t & size) const {
     return false;
   }
+
+  /// Vertical coordinate of ObsVector element \p jelement (location * nvars + variable), in
+  /// the units of the model's 3D geometry iterator, for the sequential solvers: they pass it as
+  /// the third coordinate of the observation's Point3 to computeLocalization(Point3, Point3).
+  /// Returns false if this localization has no vertical coordinate.
+  virtual bool verticalCoordinate(const size_t jelement, double & vcoord) const {
+    return false;
+  }
 };
 
 // =============================================================================

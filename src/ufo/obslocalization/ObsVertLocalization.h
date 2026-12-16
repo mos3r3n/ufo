@@ -54,6 +54,17 @@ class ObsVertLocalization: public ObsLocalizationBase<ITERATOR> {
                                  std::vector<double> & value, bool select,
                                  size_t & size) const override;
 
+  /// Localization between two points from their third coordinates (vertical coordinates in
+  /// the raw units: the log transformation, if any, is applied here), for the sequential
+  /// solvers. A NaN coordinate (no vertical coordinate: an observation of an obs space without
+  /// vertical localization) gives 1; a missing one gives 0.
+  double computeLocalization(const eckit::geometry::Point3 &,
+                             const eckit::geometry::Point3 &) const override;
+
+  /// Raw vertical coordinate of ObsVector element \p jelement (per channel if "channel
+  /// dependent vertical coordinate"); missing value where it is missing.
+  bool verticalCoordinate(const size_t jelement, double & vcoord) const override;
+
  protected:
   struct LocalObs {
     /// The list of indexes for ObsVector pointing to the valid local obs.
@@ -92,6 +103,8 @@ class ObsVertLocalization: public ObsLocalizationBase<ITERATOR> {
   ObsVertLocParameters options_;
   std::vector<float> vCoord_;
   std::vector<std::vector<double>> vCoordCh_;   ///< [channel][location], per-channel coordinate
+  std::vector<double> vCoordRaw_;               ///< vCoord_ before the log transformation
+  std::vector<std::vector<double>> vCoordChRaw_;   ///< vCoordCh_ before the log transformation
   size_t nvars_ = 0;   ///< variables per location in the ObsVector (assimilated variables)
 
   void print(std::ostream &) const override;
@@ -126,6 +139,7 @@ ObsVertLocalization<ITERATOR>::ObsVertLocalization(const eckit::Configuration & 
     for (size_t jch = 0; jch < channels.size(); ++jch) {
       obsspace.get_db(options_.iodaVerticalCoordinateGroup, options_.iodaVerticalCoordinate,
                       vCoordCh_[jch], {channels[jch]});
+      vCoordChRaw_.push_back(vCoordCh_[jch]);
       if (options_.logTransform.value()) {
         for (double & v : vCoordCh_[jch]) {
           if (v == missing || !std::isfinite(v) || v < 0.0) {
@@ -141,6 +155,7 @@ ObsVertLocalization<ITERATOR>::ObsVertLocalization(const eckit::Configuration & 
   } else {
     obsspace.get_db(options_.iodaVerticalCoordinateGroup, options_.iodaVerticalCoordinate, vCoord_);
   }
+  vCoordRaw_.assign(vCoord_.begin(), vCoord_.end());
   if (options_.logTransform.value()) {
     for (unsigned int jj = 0; jj < vCoord_.size(); ++jj) {
       if (vCoord_[jj] == 0) { vCoord_[jj] = FLT_EPSILON; }
@@ -399,6 +414,47 @@ void ObsVertLocalization<ITERATOR>::localizePerChannel(const ITERATOR & i,
       }
     }
   }
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+double ObsVertLocalization<ITERATOR>::computeLocalization(
+      const eckit::geometry::Point3 & p1, const eckit::geometry::Point3 & p2) const {
+  double v1 = p1[2], v2 = p2[2];
+  if (std::isnan(v1) || std::isnan(v2)) return 1.0;
+  const double missing = util::missingValue<double>();
+  if (v1 == missing || v2 == missing) return 0.0;
+  if (options_.logTransform.value()) {
+    if (v1 <= 0.0 || v2 <= 0.0) {
+      if (v1 < 0.0 || v2 < 0.0) return 0.0;
+      if (v1 == 0.0) v1 = FLT_EPSILON;
+      if (v2 == 0.0) v2 = FLT_EPSILON;
+    }
+    v1 = std::log(v1);
+    v2 = std::log(v2);
+  }
+  return localizationFactor(options_.distance(v1, v2));
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+bool ObsVertLocalization<ITERATOR>::verticalCoordinate(const size_t jelement,
+                                                       double & vcoord) const {
+  const double missing = util::missingValue<double>();
+  if (options_.channelDependentVcoord.value()) {
+    const size_t nch = vCoordChRaw_.size();
+    if (nch == 0) return false;
+    const size_t jch = jelement % nch, jloc = jelement / nch;
+    vcoord = jloc < vCoordChRaw_[jch].size() ? vCoordChRaw_[jch][jloc] : missing;
+  } else {
+    const size_t nv = std::max<size_t>(nvars_, 1);
+    const size_t jloc = jelement / nv;
+    vcoord = jloc < vCoordRaw_.size() ? vCoordRaw_[jloc] : missing;
+    if (vcoord == util::missingValue<float>()) vcoord = missing;
+  }
+  return true;
 }
 
 // -----------------------------------------------------------------------------

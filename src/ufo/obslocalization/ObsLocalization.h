@@ -38,6 +38,10 @@ class ObsLocalization : public util::Printable {
                                  std::vector<double> & value, bool select, size_t & size) const {
     return obsloc_->computeLocalizationSparse(iter, index, value, select, size);
   }
+  /// Vertical coordinate of an ObsVector element (see ObsLocalizationBase::verticalCoordinate)
+  bool verticalCoordinate(const size_t jelement, double & vcoord) const {
+    return obsloc_->verticalCoordinate(jelement, vcoord);
+  }
 
  private:
   void print(std::ostream &) const override;
