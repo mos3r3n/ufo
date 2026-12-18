@@ -45,6 +45,7 @@ ObsBias::ObsBias(ioda::ObsSpace & odb, const eckit::Configuration & config)
   ObsBiasParameters params;
   params.validateAndDeserialize(config);
   byRecord_ = params.BiasCorrectionByRecord;
+  enkfBC_ = params.enkfBC.value() != boost::none;
 
   // Predictor factory
   for (const PredictorParametersWrapper &wrapper :
@@ -53,7 +54,7 @@ ObsBias::ObsBias(ioda::ObsSpace & odb, const eckit::Configuration & config)
     ++numStaticPredictors_;
   }
   for (const PredictorParametersWrapper &wrapper :
-       params.variationalBC.value().predictors.value()) {
+       params.adjustablePredictors()) {
     initPredictor(wrapper);
     ++numVariablePredictors_;
   }

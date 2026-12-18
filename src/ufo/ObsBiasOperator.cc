@@ -119,6 +119,14 @@ void ObsBiasOperator::computeObsBias(const GeoVaLs & geovals, ioda::ObsVector & 
   for (std::size_t p = 0; p < npreds; ++p) {
     predData[p].save(predictors[p]->name() + "Predictor");
   }
+  // for the EnKF bias correction (oops EnKFBiasCorrection): the predictors with adjustable
+  // coefficients, numbered in the order of the coefficients
+  if (biascoeffs.enkfBC()) {
+    for (std::size_t p = biascoeffs.numStaticPredictors(); p < npreds; ++p) {
+      predData[p].save("EnKFBCPredictor" +
+                       std::to_string(p - biascoeffs.numStaticPredictors()));
+    }
+  }
 
   oops::Log::trace() << "ObsBiasOperator::computeObsBiasOperator done." << std::endl;
 }

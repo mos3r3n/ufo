@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "oops/base/ParameterTraitsObsVariables.h"
+#include "eckit/exception/Exceptions.h"
 #include "oops/util/parameters/OptionalParameter.h"
 #include "oops/util/parameters/Parameter.h"
 #include "oops/util/parameters/Parameters.h"
@@ -87,6 +88,22 @@ class ObsBiasCovarianceParameters : public oops::Parameters {
   oops::OptionalParameter<std::string> outputFile{"output file", this};
 };
 
+/// Online bias correction in the ensemble Kalman filters (oops EnKFBiasCorrection): the
+/// predictors whose coefficients the EnKF updates, and how.
+class EnKFBCParameters : public oops::Parameters {
+  OOPS_CONCRETE_PARAMETERS(EnKFBCParameters, Parameters)
+
+ public:
+  /// Predictors with coefficients updated by the EnKF (as those of "variational bc" by VarBC).
+  oops::Parameter<std::vector<PredictorParametersWrapper>> predictors{"predictors", {}, this};
+  /// Bias uncertainty in the EnKF update of the state: the observation error variance is
+  /// inflated by diag(p B_beta p^T) ("diagonal"), or not ("none").
+  oops::Parameter<std::string> obsErrorInflation{"obs error inflation", "diagonal", this};
+  /// R* = R + H B_x H^T of the coefficient update: its diagonal ("diagonal"), or the full
+  /// ensemble covariance by the Woodbury identity ("ensemble").
+  oops::Parameter<std::string> updateCovariance{"update covariance", "diagonal", this};
+};
+
 /// Parameters influencing the bias correction process.
 class ObsBiasParameters : public oops::Parameters {
   OOPS_CONCRETE_PARAMETERS(ObsBiasParameters, Parameters)
@@ -111,6 +128,21 @@ class ObsBiasParameters : public oops::Parameters {
   oops::OptionalParameter<std::string> outputFileInc{"increment output file", this};
   /// Options controlling the covariance matrix.
   oops::OptionalParameter<ObsBiasCovarianceParameters> covariance{"covariance", this};
+  /// Online bias correction in the EnKF (predictors with coefficients updated by the EnKF).
+  oops::OptionalParameter<EnKFBCParameters> enkfBC{"enkf bc", this};
+
+  /// Predictors with adjustable coefficients: those of "enkf bc" if given, else those of
+  /// "variational bc" (both may not list predictors).
+  const std::vector<PredictorParametersWrapper> & adjustablePredictors() const {
+    if (enkfBC.value() != boost::none && !enkfBC.value()->predictors.value().empty()) {
+      if (!variationalBC.value().predictors.value().empty()) {
+        throw eckit::UserError("obs bias: 'variational bc' and 'enkf bc' both list predictors; "
+                               "the adjustable coefficients are those of one of them", Here());
+      }
+      return enkfBC.value()->predictors.value();
+    }
+    return variationalBC.value().predictors.value();
+  }
 };
 
 }  // namespace ufo

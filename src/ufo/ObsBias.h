@@ -76,6 +76,11 @@ class ObsBias : public util::Printable,
   /// Return a reference to the vector of all (static and variable) predictors.
   const Predictors & predictors() const {return predictors_;}
 
+  /// Number of static predictors (coefficients 1); the variable ones follow them in predictors()
+  std::size_t numStaticPredictors() const {return numStaticPredictors_;}
+  /// "enkf bc" given: the EnKF updates the coefficients (predictors saved for it)
+  bool enkfBC() const {return enkfBC_;}
+
   /// Return the vector of variable predictors.
   std::vector<std::shared_ptr<const PredictorBase>> variablePredictors() const;
 
@@ -118,6 +123,9 @@ class ObsBias : public util::Printable,
 
   /// bias correction predictors
   Predictors predictors_;
+
+  /// "enkf bc" given
+  bool enkfBC_ = false;
   /// predictor names
   std::vector<std::string> prednames_;
   /// number of static predictors (i.e. predictors with fixed coefficients all equal to 1)

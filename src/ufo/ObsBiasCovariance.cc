@@ -54,7 +54,7 @@ ObsBiasCovariance::ObsBiasCovariance(ioda::ObsSpace & odb, const eckit::Configur
 
   // Predictor factory
   for (const PredictorParametersWrapper &wrapper :
-       params.variationalBC.value().predictors.value()) {
+       params.adjustablePredictors()) {
     std::shared_ptr<PredictorBase> pred(PredictorFactory::create(wrapper.predictorParameters,
                                                                  vars_));
     prednames_.push_back(pred->name());
