@@ -96,9 +96,11 @@ class EnKFBCParameters : public oops::Parameters {
  public:
   /// Predictors with coefficients updated by the EnKF (as those of "variational bc" by VarBC).
   oops::Parameter<std::vector<PredictorParametersWrapper>> predictors{"predictors", {}, this};
-  /// Bias uncertainty in the EnKF update of the state: the observation error variance is
-  /// inflated by diag(p B_beta p^T) ("diagonal"), or not ("none").
-  oops::Parameter<std::string> obsErrorInflation{"obs error inflation", "diagonal", this};
+  /// Bias in the EnKF update of the state: "posterior" (default): innovations corrected with
+  /// the posterior coefficients and observation error variances inflated by
+  /// diag(p P_beta^a p^T); "prior": innovations with the prior coefficients and variances
+  /// inflated by diag(p B_beta p^T); "none": corrected innovations, no inflation.
+  oops::Parameter<std::string> obsErrorInflation{"obs error inflation", "posterior", this};
   /// R* = R + H B_x H^T of the coefficient update: its diagonal ("diagonal"), or the full
   /// ensemble covariance by the Woodbury identity ("ensemble").
   oops::Parameter<std::string> updateCovariance{"update covariance", "diagonal", this};
