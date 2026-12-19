@@ -58,6 +58,10 @@ class ObsBiasCovariance : public util::Printable,
 // Utilities
   void read(const eckit::Configuration &);
   void write(const eckit::Configuration &);
+  /// Replaces the analysis variances (those written by write) by \p var, the diagonal of a
+  /// posterior covariance computed outside (oops EnKFBiasCorrection); the entries of variables
+  /// not bias corrected (missing) and non-positive values of \p var are left unchanged
+  void setAnalysisVariances(const ObsBiasIncrement & var);
   const std::vector<std::string> predictorNames() const {return prednames_;}
   std::unique_ptr<ObsBiasPreconditioner> preconditioner() const;
 

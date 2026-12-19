@@ -292,6 +292,18 @@ void ObsBiasCovariance::read(const eckit::Configuration & config) {
 
 // -----------------------------------------------------------------------------
 
+void ObsBiasCovariance::setAnalysisVariances(const ObsBiasIncrement & var) {
+  const double missing = util::missingValue<double>();
+  ASSERT(static_cast<size_t>(var.data().size()) == analysis_variances_.size());
+  for (size_t k = 0; k < analysis_variances_.size(); ++k) {
+    const double v = var.data()[k];
+    if (analysis_variances_[k] == missing || !(v > 0.0) || !std::isfinite(v)) continue;
+    analysis_variances_[k] = std::min(v, largest_analysis_variance_);
+  }
+}
+
+// -----------------------------------------------------------------------------
+
 void ObsBiasCovariance::write(const eckit::Configuration & config) {
   oops::Log::trace() << "ObsBiasCovariance::write start" << std::endl;
 

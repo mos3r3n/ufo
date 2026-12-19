@@ -101,9 +101,10 @@ class EnKFBCParameters : public oops::Parameters {
   /// "corrected innovations, inflated errors": also R + diag(p P_beta^a p^T); "inflated
   /// errors": innovations with the prior coefficients, R + diag(p B_beta p^T).
   oops::Parameter<std::string> stateUpdate{"state update", "corrected innovations", this};
-  /// R* = R + H B_x H^T of the coefficient update: its diagonal ("diagonal"), or the full
-  /// ensemble covariance by the Woodbury identity ("ensemble").
-  oops::Parameter<std::string> updateCovariance{"update covariance", "diagonal", this};
+  /// R* = R + H B_x H^T of the coefficient update: the ensemble covariance by the Woodbury
+  /// identity, solved together with the other such obs spaces and the anchor observations
+  /// ("ensemble", default), or its diagonal, this obs space alone ("diagonal").
+  oops::Parameter<std::string> updateCovariance{"update covariance", "ensemble", this};
 };
 
 /// Parameters influencing the bias correction process.
