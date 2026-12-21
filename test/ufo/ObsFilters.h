@@ -1,5 +1,5 @@
 /*
- * (C) Copyright 2017-2024 UCAR
+ * (C) Copyright 2017-2026 UCAR
  *
  * This software is licensed under the terms of the Apache Licence Version 2.0
  * which can be obtained at http://www.apache.org/licenses/LICENSE-2.0.
@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,7 +35,6 @@
 #include "test/interface/ObsTestsFixture.h"
 #include "test/TestEnvironment.h"
 
-#include "ufo/filters/FinalCheck.h"
 #include "ufo/filters/QCflags.h"
 #include "ufo/filters/Variable.h"
 #include "ufo/GeoVaLs.h"
@@ -44,6 +44,7 @@
 #include "ufo/ObsFilters.h"
 #include "ufo/ObsOperator.h"
 #include "ufo/ObsTraits.h"
+#include "ufo/QCmanager.h"
 #include "ufo/utils/parameters/ParameterTraitsVariable.h"
 
 namespace eckit
@@ -143,6 +144,12 @@ class ObsTypeParameters : public oops::Parameters {
   /// An integer corresponding to one of the constants in the QCflags namespace.
   oops::OptionalParameter<int> benchmarkFlag{"benchmarkFlag", this};
 
+
+  /// A map corresponding with keys listing diagnostic flag and values are the
+  /// number of observations expected to pass quality control.
+  oops::OptionalParameter<std::map<std::string, int>>
+  diagnosticFlagBenchmark{"diagnosticFlagBenchmark", this};
+
   /// Indices of observations expected to receive the `benchmarkFlag` flag.
   ///
   /// The observations are numbered as in the input IODA file.
@@ -185,7 +192,7 @@ class ObsFiltersParameters : public oops::Parameters {
 // -----------------------------------------------------------------------------
 
 //!
-//! \brief Run the FinalCheck filter.
+//! \brief Run the QCmanager finalSetQc.
 //!
 //! This needs to be done manually if post-filters aren't run because the HofX vector
 //! is not available.
@@ -193,10 +200,10 @@ class ObsFiltersParameters : public oops::Parameters {
 void runFinalCheck(ioda::ObsSpace &obsspace,
                    ioda::ObsDataVector<int> &qcflags,
                    ioda::ObsDataVector<float> &obserr) {
-  FinalCheck finalCheck(obsspace, FinalCheckParameters(),
-                        qcflags,
-                        obserr);
-  finalCheck.doFilter();
+  QCmanager qcmanager(obsspace,
+                      qcflags,
+                      obserr);
+  qcmanager.finalSetQc();
 }
 
 // -----------------------------------------------------------------------------
@@ -458,14 +465,14 @@ void testFilters(size_t obsSpaceIndex, ioda::ObsSpace &obspace,
     filters.priorFilter(gval);
     oops::Log::info() << "HofX or ObsOperator sections not provided for filters, " <<
                          "postFilter not called" << std::endl;
-///   apply the FinalCheck filter (which should always be run after all other filters).
+/// do the QCmanager finalSetQc (which should always be run after all other filters).
     runFinalCheck(obspace, qcflags, obserr);
     obserr.mask(qcflags);
   } else {
 ///   no need to run priorFilter or postFilter
-    oops::Log::info() << "GeoVaLs not required, HofX or ObsOperator sections not "
-                      << "provided for filters, only preProcess was called" << std::endl;
-///   apply the FinalCheck filter (which should always be run after all other filters).
+    oops::Log::info() << "GeoVaLs not required, HofX or ObsOperator sections not " <<
+                         "provided for filters, only preProcess was called" << std::endl;
+/// do the QCmanager finalSetQc (which should always be run after all other filters).
     runFinalCheck(obspace, qcflags, obserr);
     obserr.mask(qcflags);
   }
@@ -528,6 +535,43 @@ void testFilters(size_t obsSpaceIndex, ioda::ObsSpace &obspace,
       const size_t flaggedBenchmark = *params.flaggedBenchmark.value();
       size_t flagged = numEqualTo(qcflags, flag, *obspace.distribution());
       EXPECT_EQUAL(flagged, flaggedBenchmark);
+    }
+  }
+
+
+  if (params.diagnosticFlagBenchmark.value() != boost::none) {
+    atLeastOneBenchmarkFound = true;
+
+    const std::map<std::string, int> &diagnosticFlagBenchmark =
+      *params.diagnosticFlagBenchmark.value();
+    for (const auto &flagAndCount : diagnosticFlagBenchmark) {
+      const std::string & groupAndName = flagAndCount.first;
+      const int expectedCount = flagAndCount.second;
+
+      const std::size_t slashLast = groupAndName.find_last_of("/");
+      if (slashLast == std::string::npos) {
+        throw eckit::UserError("Diagnostic flag name '" + groupAndName +
+                     "' does not contain a slash separating the group and variable names",
+                     Here());
+      }
+      const std::string diagFlagName = groupAndName.substr(0, slashLast);
+      const std::string varName = groupAndName.substr(slashLast+1);
+
+
+      std::vector<bool> diagFlagBool(obspace.nlocs());
+      obspace.get_db("DiagnosticFlags/" + diagFlagName, varName, diagFlagBool);
+
+      std::unique_ptr<ioda::Accumulator<int>> accumulatorDiag =
+        obspace.distribution()->createAccumulator<int>();
+      for (size_t jobs = 0; jobs < obspace.nlocs(); jobs++) {
+        if (diagFlagBool[jobs]) {
+          accumulatorDiag->addTerm(jobs, 1);
+        }
+      }
+
+      const int countDiag = accumulatorDiag->computeResult();
+
+      EXPECT_EQUAL(countDiag, expectedCount);
     }
   }
 
