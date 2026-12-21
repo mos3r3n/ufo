@@ -53,6 +53,10 @@ class ObsVertLocalization: public ObsLocalizationBase<ITERATOR> {
   bool computeLocalizationSparse(const ITERATOR &, std::vector<size_t> & index,
                                  std::vector<double> & value, bool select,
                                  size_t & size) const override;
+  /// Sparse form at any location (only its vertical coordinate, the third, is used)
+  bool computeLocalizationSparseAt(const eckit::geometry::Point3 &, std::vector<size_t> & index,
+                                   std::vector<double> & value, bool select,
+                                   size_t & size) const override;
 
   /// Localization between two points from their third coordinates (vertical coordinates in
   /// the raw units: the log transformation, if any, is applied here), for the sequential
@@ -319,6 +323,15 @@ bool ObsVertLocalization<ITERATOR>::computeLocalizationSparse(const ITERATOR & i
                                                           std::vector<size_t> & index,
                                                           std::vector<double> & value,
                                                           bool select, size_t & size) const {
+  return computeLocalizationSparseAt(*i, index, value, select, size);
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+bool ObsVertLocalization<ITERATOR>::computeLocalizationSparseAt(
+    const eckit::geometry::Point3 & refPoint, std::vector<size_t> & index,
+    std::vector<double> & value, bool select, size_t & size) const {
   oops::Log::trace() << "ObsVertLocalization::computeLocalizationSparse" << std::endl;
   if (select || options_.maxnobs.value() != boost::none) return false;
   if (options_.lengthscale <= 0.0) {
@@ -334,7 +347,6 @@ bool ObsVertLocalization<ITERATOR>::computeLocalizationSparse(const ITERATOR & i
                                   : vCoord_.size();
   size = nlocs * nvars;
 
-  eckit::geometry::Point3 refPoint = *i;
   double vAt = refPoint[2];
   if (options_.logTransform.value()) {
     if (vAt == 0) { vAt = FLT_EPSILON; }

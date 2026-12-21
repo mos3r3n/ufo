@@ -64,6 +64,10 @@ class ObsHorLocalization: public ObsLocalizationBase<ITERATOR> {
   bool computeLocalizationSparse(const ITERATOR &, std::vector<size_t> & index,
                                  std::vector<double> & value, bool select,
                                  size_t & size) const override;
+  /// Sparse form around any location (only its longitude and latitude are used)
+  bool computeLocalizationSparseAt(const eckit::geometry::Point3 &, std::vector<size_t> & index,
+                                   std::vector<double> & value, bool select,
+                                   size_t & size) const override;
 
  protected:
   struct LocalObs {
@@ -79,7 +83,11 @@ class ObsHorLocalization: public ObsLocalizationBase<ITERATOR> {
 
   /// For a given distance, returns the local observations and their distances.
   /// Intended to be called by \c computeLocalization() .
-  const LocalObs getLocalObs(const ITERATOR &, double lengthscale) const;
+  const LocalObs getLocalObs(const ITERATOR & i, double lengthscale) const {
+    return getLocalObs(*i, lengthscale);
+  }
+  /// The same around any location (longitude, latitude)
+  const LocalObs getLocalObs(const eckit::geometry::Point3 &, double lengthscale) const;
 
   /// Compute box car localization using the set of \p localobs and save
   /// localization values in \p locvector. Mmissing values are set for obs
@@ -202,9 +210,18 @@ bool ObsHorLocalization<ITERATOR>::computeLocalizationSparse(const ITERATOR & i,
                                                          std::vector<size_t> & index,
                                                          std::vector<double> & value,
                                                          bool select, size_t & size) const {
+  return computeLocalizationSparseAt(*i, index, value, select, size);
+}
+
+// -----------------------------------------------------------------------------
+
+template<typename ITERATOR>
+bool ObsHorLocalization<ITERATOR>::computeLocalizationSparseAt(
+    const eckit::geometry::Point3 & point, std::vector<size_t> & index,
+    std::vector<double> & value, bool select, size_t & size) const {
   oops::Log::trace() << "ObsHorLocalization::computeLocalizationSparse" << std::endl;
   size = lons_.size() * nvars_;
-  const LocalObs & localobs = getLocalObs(i, options_.lengthscale);
+  const LocalObs & localobs = getLocalObs(point, options_.lengthscale);
   std::vector<std::pair<size_t, double>> loc;
   loc.reserve(localobs.index.size());
   for (size_t jlocal = 0; jlocal < localobs.index.size(); ++jlocal) {
@@ -268,7 +285,8 @@ void ObsHorLocalization<ITERATOR>::localizeLocalObs(const ITERATOR & i,
 
 template<typename ITERATOR>
 const typename ObsHorLocalization<ITERATOR>::LocalObs
-ObsHorLocalization<ITERATOR>::getLocalObs(const ITERATOR & i, double lengthscale) const {
+ObsHorLocalization<ITERATOR>::getLocalObs(const eckit::geometry::Point3 & refPoint,
+                                          double lengthscale) const {
   oops::Log::trace() << "ObsHorLocalization::getLocalObs" << std::endl;
 
   if ( lengthscale <= 0.0 ) {
@@ -291,7 +309,6 @@ ObsHorLocalization<ITERATOR>::getLocalObs(const ITERATOR & i, double lengthscale
 
   LocalObs localobs;
   localobs.lengthscale = lengthscale;
-  eckit::geometry::Point3 refPoint = *i;
   eckit::geometry::Point2 refPoint2(refPoint[0], refPoint[1]);
   size_t nlocs = lons_.size();
   if ( options_.searchMethod == SearchMethod::BRUTEFORCE ) {

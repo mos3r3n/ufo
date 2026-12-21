@@ -60,6 +60,16 @@ class ObsLocalizationBase : public util::Printable,
     return false;
   }
 
+  /// Sparse form at a given model-space location \p point (longitude, latitude and vertical
+  /// coordinate, as a GeometryIterator gives them) instead of a grid point: e.g. the upstream
+  /// point of EFSO's moving localization. Same conventions as computeLocalizationSparse.
+  virtual bool computeLocalizationSparseAt(const eckit::geometry::Point3 & point,
+                                           std::vector<size_t> & index,
+                                           std::vector<double> & value, bool select,
+                                           size_t & size) const {
+    return false;
+  }
+
   /// Vertical coordinate of ObsVector element \p jelement (location * nvars + variable), in
   /// the units of the model's 3D geometry iterator, for the sequential solvers: they pass it as
   /// the third coordinate of the observation's Point3 to computeLocalization(Point3, Point3).
