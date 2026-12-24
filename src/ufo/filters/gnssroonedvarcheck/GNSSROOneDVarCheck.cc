@@ -38,6 +38,9 @@ GNSSROOneDVarCheck::GNSSROOneDVarCheck(ioda::ObsSpace & obsdb,
   std::set<int> channelset = oops::parseIntSet(parameters_.channelList);
   std::vector<int> channels;
   std::copy(channelset.begin(), channelset.end(), std::back_inserter(channels));
+  // no "channels" in the yaml: channels is empty, and channels[0] would be undefined
+  const int nchans = channelset.size();
+  if (channels.empty()) channels.push_back(0);
 
   // Setup fortran object
   ufo_gnssroonedvarcheck_create_f90(key_,
@@ -55,7 +58,7 @@ GNSSROOneDVarCheck::GNSSROOneDVarCheck(ioda::ObsSpace & obsdb,
                                     parameters_.vert_interp_ops.value(),
                                     parameters_.y_test.value(),
                                     GNSSROOneDVarCheck::qcFlag(),
-                                    channels.size(),
+                                    nchans,
                                     channels[0],
                                     parameters_.noSuperCheck.value(),
                                     parameters_.dryRefractivityConstant.value(),

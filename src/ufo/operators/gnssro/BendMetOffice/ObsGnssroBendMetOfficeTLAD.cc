@@ -41,12 +41,15 @@ ObsGnssroBendMetOfficeTLAD::ObsGnssroBendMetOfficeTLAD(const ioda::ObsSpace & od
   std::set<int> channelset = oops::parseIntSet(parameters.channelList);
   std::vector<int> channels;
   std::copy(channelset.begin(), channelset.end(), std::back_inserter(channels));
+  // no "channels" in the yaml: channels is empty, and channels[0] would be undefined
+  if (channels.empty()) channels.push_back(0);
+  const int nchans = channelset.size();
 
   ufo_gnssro_bendmetoffice_tlad_setup_f90(keyOperGnssroBendMetOffice_,
                                           parameters.vertInterpOPS,
                                           parameters.pseudoLevels,
                                           parameters.minTempGrad,
-                                          channels.size(),
+                                          nchans,
                                           channels[0],
                                           parameters.noSuperCheck,
                                           parameters.dryRefractivityConstant,
